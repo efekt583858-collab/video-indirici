@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application'
+}
+
+def ksFile = System.getenv("KEYSTORE_FILE")
+def hasKeystore = ksFile != null && file(ksFile).exists()
+
+android {
+    namespace 'com.videoindirici.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.videoindirici.app"
+        minSdk 24
+        targetSdk 34
+        versionCode 2
+        versionName "2.0.0"
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (hasKeystore) {
+                storeFile file(ksFile)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasKeystore) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a'
+            universalApk false
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // youtubedl-android gömülü Python/ffmpeg .so dosyalarını sıkıştırmadan ister
+            useLegacyPackaging = true
+        }
+    }
+}
+
+dependencies {
+    implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+    implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+}
