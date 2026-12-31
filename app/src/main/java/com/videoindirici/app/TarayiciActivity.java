@@ -135,7 +135,38 @@ public class TarayiciActivity extends Activity {
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(webView, true);
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsAlert(WebView v, String u, String message, final android.webkit.JsResult result) {
+                try {
+                    new android.app.AlertDialog.Builder(TarayiciActivity.this)
+                            .setTitle("Site")
+                            .setMessage(message)
+                            .setPositiveButton(android.R.string.ok, (d, w) -> result.confirm())
+                            .setOnCancelListener(d -> result.confirm())
+                            .show();
+                } catch (Throwable t) {
+                    result.confirm();
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView v, String u, String message, final android.webkit.JsResult result) {
+                try {
+                    new android.app.AlertDialog.Builder(TarayiciActivity.this)
+                            .setTitle("Site")
+                            .setMessage(message)
+                            .setPositiveButton(android.R.string.ok, (d, w) -> result.confirm())
+                            .setNegativeButton(android.R.string.cancel, (d, w) -> result.cancel())
+                            .setOnCancelListener(d -> result.cancel())
+                            .show();
+                } catch (Throwable t) {
+                    result.cancel();
+                }
+                return true;
+            }
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String u) {
