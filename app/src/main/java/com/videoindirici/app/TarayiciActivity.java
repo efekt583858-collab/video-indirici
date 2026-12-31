@@ -15,11 +15,14 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -102,6 +105,18 @@ public class TarayiciActivity extends Activity {
         bilgi.setPadding(dp(12), dp(8), dp(12), dp(8));
         kok.addView(bilgi);
 
+        final TextView durum = new TextView(this);
+        durum.setText("Yükleniyor…");
+        durum.setTextColor(Color.rgb(130, 140, 170));
+        durum.setTextSize(12);
+        durum.setPadding(dp(12), 0, dp(12), dp(6));
+        kok.addView(durum);
+
+        final ProgressBar ilerleme = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        ilerleme.setIndeterminate(true);
+        kok.addView(ilerleme, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(3)));
+
         // WebView
         webView = new WebView(this);
         webView.setBackgroundColor(Color.rgb(7, 10, 18));
@@ -109,20 +124,45 @@ public class TarayiciActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
+        // WebView'in "; wv" içeren varsayılan kimliğini gizle (bazı siteler boş sayfa döndürür)
+        s.setUserAgentString("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+                + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(webView, true);
         webView.setWebChromeClient(new WebChromeClient());
-        webView.setWebViewClient(new WebViewClient());
-        webView.loadUrl(url);
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String u) {
+                ilerleme.setVisibility(View.GONE);
+                durum.setText("Sayfa yüklendi. Doğrulamayı yapıp \"Kullan ve İndir\"e bas.");
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
+                if (req != null && req.isForMainFrame()) {
+                    ilerleme.setVisibility(View.GONE);
+                    durum.setText("Yüklenemedi: " + err.getDescription());
+                }
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public void onReceivedError(WebView view, int code, String desc, String failingUrl) {
+                ilerleme.setVisibility(View.GONE);
+                durum.setText("Yüklenemedi: " + desc);
+            }
+        });
         kok.addView(webView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         setContentView(kok);
+        webView.loadUrl(url);
         if (Build.VERSION.SDK_INT >= 21) {
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
