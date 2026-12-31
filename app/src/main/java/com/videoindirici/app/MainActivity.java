@@ -159,6 +159,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String termuxIndir(String jobId) {
+            return y.termuxIndirJson(jobId);
+        }
+
+        @JavascriptInterface
         public void siteyiAc(String jobId) {
             runOnUiThread(() -> {
                 try {

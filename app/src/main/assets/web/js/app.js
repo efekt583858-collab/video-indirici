@@ -411,69 +411,98 @@
       $('activeCount').textContent = active || '';
     }
 
-    // 403: uygulama içi WebView'de doğrulama/giriş yapılıp aynı iş yeniden indirilir (yalnız native).
-    function canVerify(job) {
-      return !!(window.Android && typeof window.Android.siteyiAc === 'function') &&
-        /\b403\b|forbidden/i.test(String(job.error || ''));
+    // 403: Termux'taki yt-dlp'ye devredilir veya site uygulama içinde doğrulanır (yalnız native).
+    function isForbidden(job) {
+      return /\b403\b|forbidden/i.test(String(job.error || ''));
     }
 
-    function addVerify(item) {
+    function hasBridge(name) {
+      return !!(window.Android && typeof window.Android[name] === 'function');
+    }
+
+    function actionButton(method, style, label, failure) {
       var button = document.createElement('button');
       button.type = 'button';
-      button.className = 'btn primary job-verify';
-      button.textContent = 'Siteyi doğrula ve tekrar dene';
-      item.el.appendChild(button);
+      button.className = 'btn ' + style + ' job-action';
+      button.textContent = label;
+      button.dataset.method = method;
+      button.dataset.failure = failure;
+      return button;
+    }
+
+    function addActions(item, job) {
+      if (!isForbidden(job)) return false;
+      var termux = NATIVE && hasBridge('termuxIndir');
+      var verify = hasBridge('siteyiAc');
+      if (!termux && !verify) return false;
+      var box = document.createElement('div');
+      box.className = 'job-actions';
+      if (termux) {
+        box.appendChild(actionButton('termuxIndir', 'primary', 'Termux ile indir (güncel Python)', 'Termux başlatılamadı'));
+        var hint = document.createElement('p');
+        hint.className = 'job-hint';
+        hint.textContent = 'Termux açık olmalı';
+        box.appendChild(hint);
+      }
+      if (verify) box.appendChild(actionButton('siteyiAc', termux ? 'outline' : 'primary', 'Siteyi doğrula ve tekrar dene', 'Site açılamadı'));
+      item.el.appendChild(box);
       item.el.classList.add('needs-auth');
       // Kart kendiliğinden kaybolmaz; çarpı düğmesi kapatır.
       var close = item.el.querySelector('[data-cancel]');
       close.disabled = false;
       close.setAttribute('aria-label', 'Hatayı kapat');
+      return true;
     }
 
     // Aynı iş yeniden başladıysa hata kartı normale döner.
     function revive(item) {
       clearTimeout(item.timer);
       item.expiring = false;
-      var button = item.el.querySelector('.job-verify');
-      if (button) button.remove();
+      var box = item.el.querySelector('.job-actions');
+      if (box) box.remove();
       item.el.classList.remove('needs-auth');
       var cancel = item.el.querySelector('[data-cancel]');
       cancel.disabled = false;
       cancel.setAttribute('aria-label', 'İndirmeyi iptal et');
     }
 
-    function openSite(button) {
+    function setActionsDisabled(card, disabled) {
+      card.querySelectorAll('.job-action').forEach(function (button) { button.disabled = disabled; });
+    }
+
+    function runAction(button) {
       var card = button.closest('.job');
       items.forEach(function (item) {
         if (item.el !== card) return;
-        button.disabled = true;
+        setActionsDisabled(card, true); // çift dokunuş ve iki yolun birden başlaması engellenir
         try {
-          window.Android.siteyiAc(item.id);
+          window.Android[button.dataset.method](item.id);
         } catch (e) {
-          button.disabled = false;
-          toast('Site açılamadı', 'error');
+          setActionsDisabled(card, false);
+          toast(button.dataset.failure, 'error');
         }
       });
     }
 
-    function enableVerify() {
+    function enableActions() {
       if (document.hidden) return;
-      list.querySelectorAll('.job-verify').forEach(function (button) { button.disabled = false; });
+      setActionsDisabled(list, false);
     }
 
     // Yalnız izlenen (aktif görülen ya da bu ekrandan başlatılan) işlerin sonucu bildirilir.
     function finish(item, job) {
       if (item.expiring) {
-        if (job.status === 'error') return;
+        // Aktif hâli yoklamaya yakalanmadan yeni bir hata gelmiş olabilir.
+        if (job.status === 'error' && job.error === item.error) return;
         revive(item);
       }
       if (job.status === 'error') {
         item.expiring = true;
+        item.error = job.error;
         item.el.dataset.status = 'error';
         item.el.querySelector('.job-status').textContent = 'Hata: ' + (job.error || 'İndirme başarısız');
         toast(job.error || 'İndirme başarısız', 'error');
-        if (canVerify(job)) addVerify(item);
-        else item.timer = setTimeout(function () { remove(job.id); }, ERROR_MS);
+        if (!addActions(item, job)) item.timer = setTimeout(function () { remove(job.id); }, ERROR_MS);
       } else {
         remove(job.id);
         if (job.status === 'done') toast('İndirildi' + (job.filename ? ': ' + job.filename : ''), 'ok');
@@ -528,13 +557,13 @@
       });
     }
 
-    window.addEventListener('focus', enableVerify);
-    document.addEventListener('visibilitychange', enableVerify);
+    window.addEventListener('focus', enableActions);
+    document.addEventListener('visibilitychange', enableActions);
 
     list.addEventListener('click', function (event) {
-      var verify = event.target.closest('.job-verify');
-      if (verify) {
-        if (!verify.disabled) openSite(verify);
+      var action = event.target.closest('.job-action');
+      if (action) {
+        if (!action.disabled) runAction(action);
         return;
       }
       var button = event.target.closest('[data-cancel]');

@@ -24,12 +24,18 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -61,6 +67,7 @@ public class IndirmeYoneticisi {
     private final Set<String> iptaller = new HashSet<>();
     private final File calismaKok;
     private final SharedPreferences gecmisPref;
+    private final Map<String, String> termuxEslesme = new HashMap<>();
 
     private volatile boolean baslatildi = false;
     private volatile boolean hazir = false;
@@ -216,7 +223,271 @@ public class IndirmeYoneticisi {
             } catch (Throwable ignored) {
             }
         }
+        String tid;
+        synchronized (kilit) {
+            tid = termuxEslesme.get(id);
+        }
+        if (tid != null) {
+            final String ftid = tid;
+            new Thread(() -> {
+                try {
+                    httpPostJson("http://127.0.0.1:8765/api/cancel",
+                            new JSONObject().put("id", ftid).toString(), 1500);
+                } catch (Throwable ignored) {
+                }
+            }, "termux-iptal").start();
+        }
         return "{\"ok\":true}";
+    }
+
+    // ------------------------------------------------------------------ Termux yedeği (403 için güncel Python)
+
+    private static final String TERMUX_URL = "http://127.0.0.1:8765";
+    private static final String SERVER_DOSYA_ADI = "video_indirici_server.py";
+    private static final String SERVER_YOLU = "/storage/emulated/0/Download/" + SERVER_DOSYA_ADI;
+
+    public String termuxIndirJson(final String jobId) {
+        final Job j = isBul(jobId);
+        if (j == null) return hataJson("İş bulunamadı.");
+        synchronized (kilit) {
+            iptaller.remove(jobId);
+            j.status = "queued";
+            j.progress = 0;
+            j.error = null;
+            j.speed = null;
+            j.eta = null;
+        }
+        new Thread(() -> termuxAkis(jobId), "termux-akis-" + jobId).start();
+        return "{\"ok\":true}";
+    }
+
+    private void termuxAkis(String jobId) {
+        Job job = isBul(jobId);
+        if (job == null) return;
+        try {
+            JSONObject health = null;
+            try {
+                health = httpGetJson(TERMUX_URL + "/api/health", 900);
+            } catch (Throwable ignored) {
+            }
+            if (health == null || !health.optBoolean("ok")) {
+                serverDosyasiYaz();
+                termuxBaslat();
+                boolean ayakta = false;
+                for (int i = 0; i < 24; i++) {
+                    Thread.sleep(500);
+                    try {
+                        health = httpGetJson(TERMUX_URL + "/api/health", 800);
+                        if (health != null && health.optBoolean("ok")) {
+                            ayakta = true;
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (!ayakta) {
+                    throw new IOException("Termux sunucusu başlatılamadı. Termux kurulu mu ve "
+                            + "~/.termux/termux.properties içinde allow-external-apps=true mı?");
+                }
+            }
+            synchronized (kilit) {
+                if (iptaller.contains(jobId)) {
+                    job.status = "canceled";
+                    return;
+                }
+                job.status = "downloading";
+            }
+            JSONObject govde = new JSONObject();
+            govde.put("url", job.url);
+            govde.put("mode", job.mode);
+            govde.put("quality", job.quality);
+            govde.put("subtitles", job.subtitles);
+            govde.put("playlist", job.playlist);
+            JSONObject yanit = httpPostJson(TERMUX_URL + "/api/download", govde.toString(), 8000);
+            if (yanit == null || !yanit.optBoolean("ok")) {
+                throw new IOException(yanit != null ? yanit.optString("error", "Termux isteği reddedildi.")
+                        : "Termux sunucusuna bağlanılamadı.");
+            }
+            String tid = yanit.getJSONObject("job").getString("id");
+            synchronized (kilit) {
+                termuxEslesme.put(jobId, tid);
+            }
+            while (true) {
+                Thread.sleep(700);
+                JSONObject jr;
+                try {
+                    jr = httpGetJson(TERMUX_URL + "/api/jobs", 1500);
+                } catch (Throwable e) {
+                    continue;
+                }
+                if (jr == null) continue;
+                JSONArray dizi = jr.optJSONArray("jobs");
+                if (dizi == null) continue;
+                JSONObject tj = null;
+                for (int i = 0; i < dizi.length(); i++) {
+                    JSONObject x = dizi.optJSONObject(i);
+                    if (x != null && tid.equals(x.optString("id"))) {
+                        tj = x;
+                        break;
+                    }
+                }
+                if (tj == null) continue;
+                String durum = tj.optString("status", "downloading");
+                synchronized (kilit) {
+                    if (tj.has("progress") && !tj.isNull("progress")) {
+                        job.progress = tj.optDouble("progress", job.progress);
+                    }
+                    job.speed = tj.isNull("speed") ? null : tj.optString("speed", null);
+                    job.eta = tj.isNull("eta") ? null : tj.optString("eta", null);
+                    String baslik = tj.isNull("title") ? null : tj.optString("title", null);
+                    if (baslik != null && !baslik.isEmpty()) job.title = baslik;
+                    if ("done".equals(durum)) {
+                        job.progress = 100;
+                        String fn = tj.isNull("filename") ? null : tj.optString("filename", null);
+                        if (fn != null && !fn.isEmpty()) {
+                            job.filename = fn;
+                            job.file = "İndirilenler/VideoIndirici/" + fn;
+                        }
+                        job.error = null;
+                    } else if ("error".equals(durum)) {
+                        job.error = tj.isNull("error") ? "Termux indirme hatası" : tj.optString("error", "");
+                    }
+                    job.status = durum;
+                    if ("done".equals(durum) || "error".equals(durum) || "canceled".equals(durum)) {
+                        job.speed = null;
+                        job.eta = null;
+                        termuxEslesme.remove(jobId);
+                        iptaller.remove(jobId);
+                    }
+                }
+                if ("done".equals(durum)) {
+                    if (job.filename != null) gecmiseEkle(job.filename, 0, "");
+                    return;
+                }
+                if ("error".equals(durum) || "canceled".equals(durum)) return;
+            }
+        } catch (Throwable t) {
+            String mesaj = t.getMessage() == null ? t.toString() : t.getMessage();
+            if (mesaj.length() > 400) mesaj = mesaj.substring(0, 400);
+            synchronized (kilit) {
+                job.status = "error";
+                job.error = "Termux: " + mesaj;
+                job.speed = null;
+                job.eta = null;
+                termuxEslesme.remove(jobId);
+                iptaller.remove(jobId);
+            }
+        }
+    }
+
+    private void serverDosyasiYaz() throws IOException {
+        byte[] veri = new byte[0];
+        try (InputStream in = ctx.getAssets().open("termux_server.py")) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) bos.write(b, 0, n);
+            veri = bos.toByteArray();
+        } catch (IOException e) {
+            throw new IOException("Sunucu betiği okunamadı.");
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentResolver cr = ctx.getContentResolver();
+            try {
+                cr.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                        new String[]{SERVER_DOSYA_ADI});
+            } catch (Throwable ignored) {
+            }
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, SERVER_DOSYA_ADI);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "text/x-python");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) throw new IOException("Sunucu betiği yazılamadı.");
+            try (OutputStream out = cr.openOutputStream(uri)) {
+                if (out == null) throw new IOException("Sunucu betiği yazılamadı.");
+                out.write(veri);
+                out.flush();
+            }
+            ContentValues bitir = new ContentValues();
+            bitir.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            cr.update(uri, bitir, null, null);
+        } else {
+            File hedef = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), SERVER_DOSYA_ADI);
+            try (FileOutputStream fos = new FileOutputStream(hedef)) {
+                fos.write(veri);
+            }
+        }
+    }
+
+    private void termuxBaslat() throws IOException {
+        try {
+            String komut = "export PATH=/data/data/com.termux/files/usr/bin:$PATH; "
+                    + "nohup python3 \"" + SERVER_YOLU + "\" --port 8765 --cikti "
+                    + "\"/storage/emulated/0/Download/VideoIndirici\" "
+                    + ">/data/data/com.termux/files/home/vi_server.log 2>&1 &";
+            Intent i = new Intent("com.termux.RUN_COMMAND");
+            i.setClassName("com.termux", "com.termux.app.RunCommandService");
+            i.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+            i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-c", komut});
+            i.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+            i.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+            i.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
+            ctx.startService(i);
+        } catch (Throwable t) {
+            throw new IOException("Termux başlatılamadı (kurulu ve izinli mi?).");
+        }
+    }
+
+    private static String httpOku(HttpURLConnection c) throws IOException {
+        int kod = c.getResponseCode();
+        InputStream is = kod >= 400 ? c.getErrorStream() : c.getInputStream();
+        if (is == null) return null;
+        try (InputStream in = is) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] b = new byte[4096];
+            int n;
+            while ((n = in.read(b)) > 0) bos.write(b, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static JSONObject httpGetJson(String url, int zamanAsimiMs) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(zamanAsimiMs);
+        c.setReadTimeout(zamanAsimiMs);
+        c.setRequestMethod("GET");
+        try {
+            String s = httpOku(c);
+            return s == null ? null : new JSONObject(s);
+        } catch (JSONException e) {
+            throw new IOException("geçersiz yanıt");
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static JSONObject httpPostJson(String url, String govde, int zamanAsimiMs) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(zamanAsimiMs);
+        c.setReadTimeout(zamanAsimiMs);
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        try {
+            try (OutputStream os = c.getOutputStream()) {
+                os.write(govde.getBytes(StandardCharsets.UTF_8));
+            }
+            String s = httpOku(c);
+            return s == null ? null : new JSONObject(s);
+        } catch (JSONException e) {
+            throw new IOException("geçersiz yanıt");
+        } finally {
+            c.disconnect();
+        }
     }
 
     public String historyJson() {
