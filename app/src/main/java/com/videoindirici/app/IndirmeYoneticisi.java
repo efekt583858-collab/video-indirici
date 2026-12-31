@@ -753,7 +753,32 @@ public class IndirmeYoneticisi {
                 return Unit.INSTANCE;
                 }
             };
-            YoutubeDL.getInstance().execute(istek, id, geriBildirim);
+            int deneme = 0;
+            while (true) {
+                try {
+                    YoutubeDL.getInstance().execute(istek, id, geriBildirim);
+                    break;
+                } catch (Throwable e) {
+                    String em = String.valueOf(e.getMessage());
+                    // Site ara sıra JS doğrulama sayfası döndürüp PhantomJS isteyebiliyor;
+                    // aynı isteği birkaç kez tazelemek genelde doğrudan sayfayı getirir.
+                    boolean jsDogrulama = em.contains("PhantomJS not found");
+                    if (jsDogrulama && deneme < 2 && !(e instanceof YoutubeDL.CanceledException)) {
+                        synchronized (kilit) {
+                            if (iptaller.contains(id)) throw e;
+                            job.status = "downloading";
+                            job.progress = 0;
+                            job.speed = null;
+                            job.eta = null;
+                        }
+                        deneme++;
+                        Thread.sleep(1200L * deneme);
+                        istek = istekOlustur(job, isKlasoru);
+                        continue;
+                    }
+                    throw e;
+                }
+            }
 
             // iptal edildiyse
             synchronized (kilit) {
@@ -825,12 +850,15 @@ public class IndirmeYoneticisi {
         istek.addOption("--no-mtime");
         istek.addOption("--retries", "5");
         istek.addOption("--fragment-retries", "5");
-        String ua = ctx.getSharedPreferences("ayarlar", Context.MODE_PRIVATE).getString("ozel_ua", "");
-        if (ua == null || ua.trim().isEmpty()) {
-            ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) "
-                    + "Chrome/131.0.0.0 Mobile Safari/537.36";
+        // Kayıtlı özel UA yalnızca WebView'den çerez alındığında kullanılır; aksi halde
+        // yt-dlp'nin varsayılan masaüstü Chrome UA'sı kalır (mobil UA bazı sitelerde JS
+        // doğrulama sayfası tetikliyor; o da PhantomJS istiyor).
+        if (cerezVarMi()) {
+            String ua = ctx.getSharedPreferences("ayarlar", Context.MODE_PRIVATE).getString("ozel_ua", "");
+            if (ua != null && !ua.trim().isEmpty()) {
+                istek.addOption("--user-agent", ua.trim());
+            }
         }
-        istek.addOption("--user-agent", ua.trim());
         try {
             android.net.Uri u = android.net.Uri.parse(job.url);
             if (u.getScheme() != null && u.getHost() != null) {

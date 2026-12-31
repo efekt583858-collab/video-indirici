@@ -61,7 +61,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          TAG="v2.3.0"
+          TAG="v2.3.1"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "Video İndirici $TAG" \
               --notes "Bağımsız Android APK (gömülü yt-dlp + ffmpeg). Çoğu telefon için \`app-arm64-v8a-release.apk\` dosyasını indir."
