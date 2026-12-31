@@ -425,20 +425,44 @@ public class IndirmeYoneticisi {
 
     private void termuxBaslat() throws IOException {
         try {
+            if (ctx.checkSelfPermission("com.termux.permission.RUN_COMMAND")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                throw new SecurityException("izin yok");
+            }
+        } catch (SecurityException se) {
+            throw new IOException("Termux komut izni verilmemiş. Telefon Ayarları > Uygulamalar > Video İndirici > İzinler bölümünden Termux komut çalıştırma iznini aç.");
+        }
+        try {
             String komut = "export PATH=/data/data/com.termux/files/usr/bin:$PATH; "
                     + "nohup python3 \"" + SERVER_YOLU + "\" --port 8765 --cikti "
                     + "\"/storage/emulated/0/Download/VideoIndirici\" "
                     + ">/data/data/com.termux/files/home/vi_server.log 2>&1 &";
-            Intent i = new Intent("com.termux.RUN_COMMAND");
+            final Intent i = new Intent("com.termux.RUN_COMMAND");
             i.setClassName("com.termux", "com.termux.app.RunCommandService");
             i.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
             i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-c", komut});
             i.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
             i.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
             i.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
-            ctx.startService(i);
+            final Throwable[] hata = new Throwable[1];
+            final java.util.concurrent.CountDownLatch kapi = new java.util.concurrent.CountDownLatch(1);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                try {
+                    ctx.startService(i);
+                } catch (Throwable t) {
+                    hata[0] = t;
+                } finally {
+                    kapi.countDown();
+                }
+            });
+            kapi.await(4, java.util.concurrent.TimeUnit.SECONDS);
+            if (hata[0] != null) throw hata[0];
+        } catch (SecurityException se) {
+            throw new IOException("Termux komut izni reddedildi. Ayarlar > Uygulamalar > Video İndirici > İzinler'den Termux iznini aç.");
         } catch (Throwable t) {
-            throw new IOException("Termux başlatılamadı (kurulu ve izinli mi?).");
+            String ayrinti = t.getMessage() == null ? "" : (": " + t.getMessage());
+            throw new IOException("Termux başlatılamadı (" + t.getClass().getSimpleName() + ayrinti
+                    + "). Termux kurulu ve allow-external-apps=true mi? Termux'u tamamen kapatıp yeniden aç.");
         }
     }
 

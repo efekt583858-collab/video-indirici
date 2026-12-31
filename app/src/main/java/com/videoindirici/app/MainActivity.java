@@ -97,6 +97,12 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 102);
         }
+        try {
+            if (checkSelfPermission("com.termux.permission.RUN_COMMAND") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"com.termux.permission.RUN_COMMAND"}, 103);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** WebView'e enjekte edilen native köprü. Tüm metotlar JSON string döndürür. */
