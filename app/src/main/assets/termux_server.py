@@ -158,7 +158,7 @@ class Indirici:
 
     def _komut(self, is_):
         cmd = [
-            "yt-dlp", "--no-warnings", "--ignore-config", "--newline",
+            "yt-dlp", "--no-warnings", "--ignore-config", "--newline", "--progress",
             "--retries", "5", "--fragment-retries", "5",
             "--no-playlist" if not is_["playlist"] else "--yes-playlist",
             "-o", os.path.join(self.klasor, "%(title).180B [%(id)s].%(ext)s"),
@@ -197,57 +197,66 @@ class Indirici:
                 return
             is_["status"] = "downloading"
         cmd = self._komut(is_)
-        son_hata = []
-        try:
-            surec = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL, text=True, bufsize=1,
-                encoding="utf-8", errors="replace",
-            )
-        except FileNotFoundError:
-            self._guncelle(id_, status="error", error="yt-dlp bulunamadı. Kurulum: pkg install yt-dlp")
-            return
-        with self.kilit:
-            is_["_surec"] = surec
-        for satir in surec.stdout:
-            satir = satir.rstrip("\r\n")
-            if not satir:
+        env = dict(os.environ)
+        env["PYTHONUNBUFFERED"] = "1"
+        for deneme in range(3):
+            son_hata = []
+            try:
+                surec = subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL, text=True, bufsize=1,
+                    encoding="utf-8", errors="replace", env=env,
+                )
+            except FileNotFoundError:
+                self._guncelle(id_, status="error", error="yt-dlp bulunamadı. Kurulum: pkg install yt-dlp")
+                return
+            with self.kilit:
+                is_["_surec"] = surec
+            for satir in surec.stdout:
+                satir = satir.rstrip("\r\n")
+                if not satir:
+                    continue
+                m = PROG_RE.match(satir)
+                if m:
+                    yuzde = sayi_ayikla(m.group(1))
+                    guncelle = {
+                        "progress": yuzde,
+                        "speed": temiz_alinti(m.group(2)),
+                        "eta": temiz_alinti(m.group(3)),
+                    }
+                    if yuzde >= 100:
+                        guncelle["status"] = "processing"
+                    self._guncelle(id_, **guncelle)
+                    continue
+                if satir.startswith("TITLE|"):
+                    baslik = temiz_alinti(satir[6:])
+                    if baslik:
+                        self._guncelle(id_, title=baslik)
+                    continue
+                if satir.startswith("FINAL|"):
+                    yol = satir[6:].strip()
+                    if yol:
+                        self._guncelle(id_, file=yol, filename=os.path.basename(yol))
+                    continue
+                if "[Merger]" in satir or "[ExtractAudio]" in satir or "[VideoConvertor]" in satir:
+                    self._guncelle(id_, status="processing")
+                if "ERROR:" in satir:
+                    son_hata.append(satir)
+                    if len(son_hata) > 4:
+                        son_hata.pop(0)
+            rc = surec.wait()
+            with self.kilit:
+                is_["_surec"] = None
+                iptal = is_.get("_iptal")
+            if iptal:
+                self._guncelle(id_, status="canceled", speed=None, eta=None)
+                return
+            # Site ara sıra JS doğrulama sayfası (PhantomJS) döndürebiliyor; taze istek at
+            if rc != 0 and deneme < 2 and any("PhantomJS not found" in h for h in son_hata):
+                self._guncelle(id_, progress=0.0, speed=None, eta=None)
+                time.sleep(1.0 * (deneme + 1))
                 continue
-            m = PROG_RE.match(satir)
-            if m:
-                yuzde = sayi_ayikla(m.group(1))
-                guncelle = {
-                    "progress": yuzde,
-                    "speed": temiz_alinti(m.group(2)),
-                    "eta": temiz_alinti(m.group(3)),
-                }
-                if yuzde >= 100:
-                    guncelle["status"] = "processing"
-                self._guncelle(id_, **guncelle)
-                continue
-            if satir.startswith("TITLE|"):
-                baslik = temiz_alinti(satir[6:])
-                if baslik:
-                    self._guncelle(id_, title=baslik)
-                continue
-            if satir.startswith("FINAL|"):
-                yol = satir[6:].strip()
-                if yol:
-                    self._guncelle(id_, file=yol, filename=os.path.basename(yol))
-                continue
-            if "[Merger]" in satir or "[ExtractAudio]" in satir or "[VideoConvertor]" in satir:
-                self._guncelle(id_, status="processing")
-            if "ERROR:" in satir:
-                son_hata.append(satir)
-                if len(son_hata) > 4:
-                    son_hata.pop(0)
-        rc = surec.wait()
-        with self.kilit:
-            is_["_surec"] = None
-            iptal = is_.get("_iptal")
-        if iptal:
-            self._guncelle(id_, status="canceled", speed=None, eta=None)
-            return
+            break
         if rc == 0:
             guncelle = {"status": "done", "progress": 100.0, "speed": None, "eta": None}
             if not is_.get("filename"):
