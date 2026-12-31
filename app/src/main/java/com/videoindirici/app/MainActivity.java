@@ -21,8 +21,11 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -133,6 +136,61 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openFile(final String uriStr) {
             runOnUiThread(() -> dosyaAc(uriStr));
+        }
+
+        @JavascriptInterface
+        public void cerezSec() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    startActivityForResult(i, 200);
+                } catch (Throwable t) {
+                    Toast.makeText(MainActivity.this, "Dosya seçici açılamadı.", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String cerezSil() {
+            try {
+                File f = y.cerezDosyasi();
+                if (f.exists()) f.delete();
+            } catch (Throwable ignored) {
+            }
+            return "{\"ok\":true}";
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != 200 || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        File hedef = IndirmeYoneticisi.ornek(this).cerezDosyasi();
+        File tmp = new File(hedef.getParentFile(), "cookies.tmp");
+        try (InputStream in = getContentResolver().openInputStream(data.getData());
+             OutputStream out = new FileOutputStream(tmp)) {
+            if (in == null) throw new IOException("okunamadı");
+            byte[] b = new byte[8192];
+            int n;
+            long toplam = 0;
+            while ((n = in.read(b)) > 0) {
+                out.write(b, 0, n);
+                toplam += n;
+                if (toplam > 2 * 1024 * 1024) throw new IOException("çok büyük");
+            }
+            out.flush();
+            if (toplam == 0) throw new IOException("boş");
+            if (hedef.exists()) hedef.delete();
+            if (!tmp.renameTo(hedef)) throw new IOException("kaydedilemedi");
+            Toast.makeText(this, "Çerez dosyası kaydedildi.", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            try {
+                if (tmp.exists()) tmp.delete();
+            } catch (Throwable ignored) {
+            }
+            Toast.makeText(this, "Çerez dosyası okunamadı.", Toast.LENGTH_SHORT).show();
         }
     }
 

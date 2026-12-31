@@ -97,7 +97,8 @@
       history: function () { return request(function () { return window.Android.history(); }); },
       download: function (payload) { return request(function () { return window.Android.download(JSON.stringify(payload)); }); },
       cancel: function (id) { return request(function () { return window.Android.cancel(id); }); },
-      update: function () { return request(function () { return window.Android.update(); }); }
+      update: function () { return request(function () { return window.Android.update(); }); },
+      cerezSil: function () { return request(function () { return window.Android.cerezSil(); }); }
     };
   };
 
@@ -231,6 +232,7 @@
       var ready = data.ok !== false && data.ready === true;
       if (data.downloadDir) $('folderPath').textContent = data.downloadDir;
       if (data.ytdlpVersion) version = data.ytdlpVersion;
+      if (typeof data.cerez === 'boolean') renderCookie(data.cerez);
       if (ready) applyHealth(data);
       if (data.updating) {
         updating = true;
@@ -243,6 +245,33 @@
         else toast('yt-dlp güncel: ' + (version || 'bilinmiyor'), 'ok');
       }
       renderNative(ready, data.error || (data.ok === false ? 'Uygulama başlatılamadı' : ''));
+    }
+
+    /* Çerez dosyası (yalnız native). */
+    function renderCookie(present) {
+      $('cookieStatus').textContent = present ? 'Tanımlı' : 'Tanımlı değil';
+      $('cookieDeleteBtn').hidden = !present;
+    }
+
+    function pickCookie() {
+      try {
+        window.Android.cerezSec(); // sonuç health yoklamasında görünür
+      } catch (e) {
+        toast('Dosya seçici açılamadı', 'error');
+      }
+    }
+
+    function deleteCookie() {
+      var button = $('cookieDeleteBtn');
+      button.disabled = true;
+      api.cerezSil().then(function () {
+        toast('Çerez dosyası silindi', 'ok');
+        return check();
+      }, function (err) {
+        toast('Silinemedi: ' + err.message, 'error');
+      }).then(function () {
+        button.disabled = false;
+      });
     }
 
     function startUpdate() {
@@ -294,6 +323,14 @@
         // Kısa süre "Hazırlanıyor" gösterilir, böylece dokunuş görünür olur.
         renderNative(false, '');
         setTimeout(check, 400);
+      });
+      $('cookie').hidden = false;
+      $('cookiePickBtn').addEventListener('click', pickCookie);
+      $('cookieDeleteBtn').addEventListener('click', deleteCookie);
+      // Dosya seçiciden dönünce 5 sn'lik yoklama beklenmez.
+      window.addEventListener('focus', check);
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) check();
       });
     }
 

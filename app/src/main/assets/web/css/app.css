@@ -139,6 +139,10 @@ legend.label { margin-bottom: 8px; }
 .engine { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: var(--radius-sm); }
 .engine-info { min-width: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .engine .btn { width: auto; flex: none; min-height: 44px; font-size: 14px; }
+.cookie { flex-direction: column; align-items: stretch; gap: 6px; }
+.cookie-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cookie-actions { display: flex; flex: none; gap: 8px; }
+.cookie-note { color: var(--muted); font-size: 12px; }
 
 .section-title { display: flex; align-items: center; gap: 8px; margin: 4px 4px 10px; font-size: 16px; font-weight: 700; }
 .count:not(:empty) { padding: 1px 8px; border-radius: 99px; background: var(--accent-soft); color: #c7d2fe; font-size: 12px; }

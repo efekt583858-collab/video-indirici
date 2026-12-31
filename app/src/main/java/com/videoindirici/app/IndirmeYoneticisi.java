@@ -128,6 +128,7 @@ public class IndirmeYoneticisi {
             o.put("downloadDir", "İndirilenler/VideoIndirici");
             o.put("ytdlpVersion", ytdlpSurum == null ? "" : ytdlpSurum);
             o.put("updating", guncelleniyor);
+            o.put("cerez", cerezVarMi());
             o.put("error", baslatmaHatasi);
             return o.toString();
         } catch (JSONException e) {
@@ -250,6 +251,15 @@ public class IndirmeYoneticisi {
         t.setDaemon(true);
         t.start();
         return "{\"ok\":true}";
+    }
+
+    public File cerezDosyasi() {
+        return new File(ctx.getFilesDir(), "cookies.txt");
+    }
+
+    public boolean cerezVarMi() {
+        File f = cerezDosyasi();
+        return f.exists() && f.length() > 0;
     }
 
     private static String hataJson(String mesaj) {
@@ -476,6 +486,19 @@ public class IndirmeYoneticisi {
         istek.addOption("--no-mtime");
         istek.addOption("--retries", "5");
         istek.addOption("--fragment-retries", "5");
+        istek.addOption("--user-agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) "
+                        + "Chrome/131.0.0.0 Mobile Safari/537.36");
+        try {
+            android.net.Uri u = android.net.Uri.parse(job.url);
+            if (u.getScheme() != null && u.getHost() != null) {
+                istek.addOption("--add-header", "Referer:" + u.getScheme() + "://" + u.getHost() + "/");
+            }
+        } catch (Throwable ignored) {
+        }
+        if (cerezVarMi()) {
+            istek.addOption("--cookies", cerezDosyasi().getAbsolutePath());
+        }
         if (job.playlist) {
             istek.addOption("--yes-playlist");
         } else {
