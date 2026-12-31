@@ -348,7 +348,7 @@
     var ACTIVE = { queued: 'Sırada', downloading: 'İndiriliyor', processing: 'İşleniyor' };
     var ERROR_MS = 8000;
     var list = $('jobs');
-    var items = new Map(); // id -> { el, seq, expiring }
+    var items = new Map(); // id -> { el, id, seq, expiring, timer }
     var seq = 0;           // eski yoklama yanıtının yeni işi silmesini önler
     var busy = false;
 
@@ -365,7 +365,7 @@
         '<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="fill"></div></div>' +
         '<div class="job-meta"><span class="pct"></span><span class="rate"></span></div>';
       list.appendChild(el);
-      var item = { el: el, seq: seq, expiring: false };
+      var item = { el: el, id: job.id, seq: seq, expiring: false, timer: null };
       items.set(job.id, item);
       return item;
     }
@@ -398,6 +398,7 @@
     function remove(id) {
       var item = items.get(id);
       if (!item) return;
+      clearTimeout(item.timer);
       item.el.remove();
       items.delete(id);
       syncSection();
@@ -410,15 +411,69 @@
       $('activeCount').textContent = active || '';
     }
 
+    // 403: uygulama içi WebView'de doğrulama/giriş yapılıp aynı iş yeniden indirilir (yalnız native).
+    function canVerify(job) {
+      return !!(window.Android && typeof window.Android.siteyiAc === 'function') &&
+        /\b403\b|forbidden/i.test(String(job.error || ''));
+    }
+
+    function addVerify(item) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn primary job-verify';
+      button.textContent = 'Siteyi doğrula ve tekrar dene';
+      item.el.appendChild(button);
+      item.el.classList.add('needs-auth');
+      // Kart kendiliğinden kaybolmaz; çarpı düğmesi kapatır.
+      var close = item.el.querySelector('[data-cancel]');
+      close.disabled = false;
+      close.setAttribute('aria-label', 'Hatayı kapat');
+    }
+
+    // Aynı iş yeniden başladıysa hata kartı normale döner.
+    function revive(item) {
+      clearTimeout(item.timer);
+      item.expiring = false;
+      var button = item.el.querySelector('.job-verify');
+      if (button) button.remove();
+      item.el.classList.remove('needs-auth');
+      var cancel = item.el.querySelector('[data-cancel]');
+      cancel.disabled = false;
+      cancel.setAttribute('aria-label', 'İndirmeyi iptal et');
+    }
+
+    function openSite(button) {
+      var card = button.closest('.job');
+      items.forEach(function (item) {
+        if (item.el !== card) return;
+        button.disabled = true;
+        try {
+          window.Android.siteyiAc(item.id);
+        } catch (e) {
+          button.disabled = false;
+          toast('Site açılamadı', 'error');
+        }
+      });
+    }
+
+    function enableVerify() {
+      if (document.hidden) return;
+      list.querySelectorAll('.job-verify').forEach(function (button) { button.disabled = false; });
+    }
+
     // Yalnız izlenen (aktif görülen ya da bu ekrandan başlatılan) işlerin sonucu bildirilir.
     function finish(item, job) {
-      if (item.expiring) return;
+      if (item.expiring) {
+        if (job.status === 'error') return;
+        revive(item);
+      }
       if (job.status === 'error') {
         item.expiring = true;
         item.el.dataset.status = 'error';
         item.el.querySelector('.job-status').textContent = 'Hata: ' + (job.error || 'İndirme başarısız');
         toast(job.error || 'İndirme başarısız', 'error');
-        setTimeout(function () { remove(job.id); }, ERROR_MS);
+        if (canVerify(job)) addVerify(item);
+        else item.timer = setTimeout(function () { remove(job.id); }, ERROR_MS);
       } else {
         remove(job.id);
         if (job.status === 'done') toast('İndirildi' + (job.filename ? ': ' + job.filename : ''), 'ok');
@@ -430,6 +485,7 @@
     function apply(job) {
       var item = items.get(job.id);
       if (ACTIVE[job.status]) {
+        if (item && item.expiring) revive(item);
         update(item || create(job), job);
       } else if (item) {
         finish(item, job);
@@ -452,6 +508,7 @@
       if (!items.has(job.id)) create(job);
       var item = items.get(job.id);
       item.seq = seq;
+      if (ACTIVE[job.status] && item.expiring) revive(item);
       if (ACTIVE[job.status]) update(item, job);
       else finish(item, job);
       syncSection();
@@ -471,9 +528,22 @@
       });
     }
 
+    window.addEventListener('focus', enableVerify);
+    document.addEventListener('visibilitychange', enableVerify);
+
     list.addEventListener('click', function (event) {
+      var verify = event.target.closest('.job-verify');
+      if (verify) {
+        if (!verify.disabled) openSite(verify);
+        return;
+      }
       var button = event.target.closest('[data-cancel]');
       if (!button || button.disabled) return;
+      var card = button.closest('.job');
+      if (card.classList.contains('needs-auth')) {
+        items.forEach(function (item) { if (item.el === card) remove(item.id); });
+        return;
+      }
       button.disabled = true;
       api.cancel(button.getAttribute('data-cancel')).catch(function (err) {
         button.disabled = false;

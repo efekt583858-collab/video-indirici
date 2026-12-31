@@ -154,12 +154,21 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String cerezSil() {
-            try {
-                File f = y.cerezDosyasi();
-                if (f.exists()) f.delete();
-            } catch (Throwable ignored) {
-            }
+            y.cerezTemizle();
             return "{\"ok\":true}";
+        }
+
+        @JavascriptInterface
+        public void siteyiAc(String jobId) {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(MainActivity.this, TarayiciActivity.class);
+                    i.putExtra("jobId", jobId);
+                    startActivity(i);
+                } catch (Throwable t) {
+                    Toast.makeText(MainActivity.this, "Tarayıcı açılamadı.", Toast.LENGTH_SHORT).show();
+                }
+            });
         }
     }
 

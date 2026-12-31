@@ -262,6 +262,74 @@ public class IndirmeYoneticisi {
         return f.exists() && f.length() > 0;
     }
 
+    /** WebView'den alınan çerezleri ve tam User-Agent'ı kaydeder. */
+    public void cerezKaydet(String cerezIcerigi, String ua) {
+        try {
+            try (FileOutputStream fos = new FileOutputStream(cerezDosyasi())) {
+                fos.write(cerezIcerigi.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) {
+        }
+        ctx.getSharedPreferences("ayarlar", Context.MODE_PRIVATE).edit()
+                .putString("ozel_ua", ua == null ? "" : ua)
+                .apply();
+    }
+
+    public void cerezTemizle() {
+        try {
+            File f = cerezDosyasi();
+            if (f.exists()) f.delete();
+        } catch (Throwable ignored) {
+        }
+        ctx.getSharedPreferences("ayarlar", Context.MODE_PRIVATE).edit()
+                .remove("ozel_ua")
+                .apply();
+    }
+
+    public Job isBul(String id) {
+        if (id == null) return null;
+        synchronized (kilit) {
+            for (Job j : isler) if (j.id.equals(id)) return j;
+        }
+        return null;
+    }
+
+    /** Aynı işi (aynı id ile) 403 sonrası doğrulama çerezleriyle yeniden sıraya koyar. */
+    public String tekrarDene(String eskiId) {
+        try {
+            synchronized (kilit) {
+                Job j = null;
+                for (Job x : isler) {
+                    if (x.id.equals(eskiId)) {
+                        j = x;
+                        break;
+                    }
+                }
+                if (j == null) return hataJson("İş bulunamadı.");
+                iptaller.remove(j.id);
+                j.status = "queued";
+                j.progress = 0;
+                j.speed = null;
+                j.eta = null;
+                j.error = null;
+                j.title = null;
+                j.file = null;
+                j.filename = null;
+                j.created = System.currentTimeMillis();
+                sira.add(j.id);
+                kilit.notifyAll();
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("job", j.toJson());
+                String sonuc = o.toString();
+                DownloadService.baslat(ctx);
+                return sonuc;
+            }
+        } catch (Exception e) {
+            return hataJson("İndirme tekrar başlatılamadı.");
+        }
+    }
+
     private static String hataJson(String mesaj) {
         try {
             JSONObject o = new JSONObject();
@@ -486,9 +554,12 @@ public class IndirmeYoneticisi {
         istek.addOption("--no-mtime");
         istek.addOption("--retries", "5");
         istek.addOption("--fragment-retries", "5");
-        istek.addOption("--user-agent",
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) "
-                        + "Chrome/131.0.0.0 Mobile Safari/537.36");
+        String ua = ctx.getSharedPreferences("ayarlar", Context.MODE_PRIVATE).getString("ozel_ua", "");
+        if (ua == null || ua.trim().isEmpty()) {
+            ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) "
+                    + "Chrome/131.0.0.0 Mobile Safari/537.36";
+        }
+        istek.addOption("--user-agent", ua.trim());
         try {
             android.net.Uri u = android.net.Uri.parse(job.url);
             if (u.getScheme() != null && u.getHost() != null) {
